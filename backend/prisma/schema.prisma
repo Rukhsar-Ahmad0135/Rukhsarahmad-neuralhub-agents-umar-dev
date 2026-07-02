@@ -1,0 +1,400 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider                    = "prisma-client-py"
+  interface                   = "asyncio"
+  recursive_type_depth        = 5
+  output                      = "../src/generated/prisma"
+  enable_experimental_decimal = true
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Pdf {
+  id           String  @id @default(cuid())
+  userId       String
+  pdfUrl       String
+  originalName String  @default("")
+  agentName    String?
+}
+
+model Medication {
+  id                String               @id @default(cuid())
+  userId            String
+  medicationName    String
+  dosage            String
+  frequencyPerDay   Int
+  isActive          Boolean              @default(true)
+  createdAt         DateTime             @default(now())
+  initialQuantity   Int                  @default(30)
+  remainingQuantity Int                  @default(30)
+  lowStockThreshold Int                  @default(5)
+  schedules         MedicationSchedule[]
+}
+
+model MedicationSchedule {
+  id           String     @id @default(cuid())
+  medicationId String
+  timeOfDay    String
+  dosage       String
+  isActive     Boolean    @default(true)
+  medication   Medication @relation(fields: [medicationId], references: [id])
+}
+
+model DoseLog {
+  id            String    @id @default(cuid())
+  userId        String
+  medicationId  String
+  status        String
+  scheduledTime DateTime
+  takenAt       DateTime?
+  createdAt     DateTime  @default(now())
+}
+
+model Reminder {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now())
+  medicationId  String
+  scheduledTime DateTime
+  sent          Boolean  @default(false)
+  userId        String
+}
+
+model SideEffectReport {
+  id                 String   @id @default(cuid())
+  userId             String
+  medicationId       String?
+  symptomDescription String
+  severity           String
+  createdAt          DateTime @default(now())
+}
+
+model Doctor {
+  id          String   @id @default(uuid())
+  clerkUserId String   @unique @map("clerk_user_id")
+  name        String
+  email       String   @unique
+  specialty   String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  patients Patient[]
+  sessions DiagnosticSession[]
+
+  @@map("doctors")
+}
+
+model Patient {
+  id         String   @id @default(uuid())
+  mrn        String   @unique
+  name       String
+  dob        String   @default("")
+  phone      String   @default("")
+  status     String   @default("outpatient")
+  missing    String   @default("none")
+  created_at DateTime @default(now()) @map("created_at")
+
+  // Optional fields for Diagnosis Assistant
+  doctorId       String?   @map("doctor_id")
+  age            Int?
+  sex            String?
+  mrnPlaceholder String?   @map("mrn_placeholder")
+  updatedAt      DateTime? @updatedAt @map("updated_at")
+
+  // Relations
+  doctor            Doctor?             @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  clinicalRecords   ClinicalRecord[]
+  uploadedDocuments UploadedDocument[]
+  sessions          DiagnosticSession[]
+
+  // Back-office relations
+  appointments Appointment[]
+  referrals    Referral[]
+
+  @@map("patients")
+}
+
+model ClinicalRecord {
+  id              String   @id @default(uuid())
+  patientId       String   @map("patient_id")
+  addedByDoctorId String   @map("added_by_doctor_id")
+  fieldType       String   @map("field_type")
+  content         Json
+  encounterDate   DateTime @default(now()) @map("encounter_date")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@map("clinical_records")
+}
+
+model UploadedDocument {
+  id            String   @id @default(uuid())
+  patientId     String   @map("patient_id")
+  documentName  String   @map("document_name")
+  fileUrl       String   @map("file_url")
+  fileType      String   @map("file_type")
+  extractedText String?  @map("extracted_text")
+  reportDate    DateTime @default(now()) @map("report_date")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@map("uploaded_documents")
+}
+
+model DiagnosticSession {
+  id                 String   @id @default(uuid())
+  patientId          String   @map("patient_id")
+  doctorId           String   @map("doctor_id")
+  mode               String   @default("standard")
+  label              String?
+  status             String   @default("pending")
+  clinicalSnapshot   Json?    @map("clinical_snapshot")
+  differentialOutput Json?    @map("differential_output")
+  redFlags           Json?    @map("red_flags")
+  nextSteps          Json?    @map("next_steps")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor  Doctor  @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("diagnostic_sessions")
+}
+
+model Appointment {
+  id          String   @id
+  patient_mrn String
+  doctor      String
+  department  String
+  slot_time   String
+  status      String   @default("scheduled")
+  created_at  DateTime @default(now())
+
+  patient     Patient  @relation(fields: [patient_mrn], references: [mrn])
+
+  @@map("appointments")
+}
+
+model Referral {
+  id          String   @id
+  patient_mrn String
+  specialty   String
+  reason      String
+  status      String   @default("pending")
+  missing     String   @default("none")
+  created_at  DateTime @default(now())
+
+  patient     Patient  @relation(fields: [patient_mrn], references: [mrn])
+
+  @@map("referrals")
+}
+
+model ChatHistory {
+  id        String    @id @db.VarChar
+  userId    String    @db.VarChar
+  role      String    @db.VarChar
+  content   String    @db.VarChar
+  createdAt DateTime? @db.Timestamp(6)
+
+  @@index([userId], map: "ix_ChatHistory_userId")
+}
+
+model ClinicalSummary {
+  id               String    @id @db.VarChar
+  userId           String    @db.VarChar
+  doctorConsulted  Boolean?
+  testsRun         String?   @db.VarChar
+  diagnosisType    String?   @db.VarChar
+  diagnosisDetails String?   @db.VarChar
+  treatmentPlan    String?   @db.VarChar
+  prescribedMeds   String?   @db.VarChar
+  instructions     String?   @db.VarChar
+  followUpDate     String?   @db.VarChar
+  createdAt        DateTime? @db.Timestamp(6)
+
+  @@index([id], map: "ix_ClinicalSummary_id")
+  @@index([userId], map: "ix_ClinicalSummary_userId")
+}
+
+model EscalationQueue {
+  id             String    @id @db.VarChar
+  userId         String    @db.VarChar
+  triggerReason  String    @db.VarChar
+  patientMessage String    @db.VarChar
+  status         String?   @db.VarChar
+  createdAt      DateTime? @db.Timestamp(6)
+
+  @@index([id], map: "ix_EscalationQueue_id")
+  @@index([userId], map: "ix_EscalationQueue_userId")
+}
+
+model MedicationLog {
+  id             String   @id @db.VarChar
+  userId         String   @db.VarChar
+  medicationName String   @db.VarChar
+  dosage         String   @db.VarChar
+  timeTaken      DateTime @db.Timestamp(6)
+  notes          String?  @db.VarChar
+
+  @@index([id], map: "ix_MedicationLog_id")
+  @@index([userId], map: "ix_MedicationLog_userId")
+}
+
+model PainLog {
+  id             String    @id @db.VarChar
+  userId         String    @db.VarChar
+  painScore      Int
+  location       String    @db.VarChar
+  sleepImpact    String    @db.VarChar
+  mobilityImpact String    @db.VarChar
+  activityImpact String    @db.VarChar
+  notes          String?   @db.VarChar
+  createdAt      DateTime? @db.Timestamp(6)
+
+  @@index([id], map: "ix_PainLog_id")
+  @@index([userId], map: "ix_PainLog_userId")
+}
+
+model TreatmentLog {
+  id               String    @id @db.VarChar
+  userId           String    @db.VarChar
+  interventionType String    @db.VarChar
+  medicineName     String?   @db.VarChar
+  frequency        String    @db.VarChar
+  painBefore       Int
+  painAfter        Int?
+  wentAwayOnOwn    Boolean?
+  painRecurred     Boolean?
+  doctorConsulted  Boolean?
+  efficacyScore    Int?
+  notes            String?   @db.VarChar
+  createdAt        DateTime? @db.Timestamp(6)
+
+  @@index([id], map: "ix_TreatmentLog_id")
+  @@index([userId], map: "ix_TreatmentLog_userId")
+}
+
+model InternalTask {
+  id         String   @id
+  title      String
+  department String
+  owner      String   @default("Unassigned")
+  priority   String   @default("medium")
+  due        String?
+  status     String   @default("open")
+  created_at DateTime @default(now())
+
+  @@map("internal_tasks")
+}
+
+model ActivityLog {
+  id         BigInt   @id @default(autoincrement())
+  event      String
+  created_at DateTime @default(now())
+  event_type String?  @default("system")
+  actor      String?  @default("System")
+  entity_id  String?  @default("")
+  confidence Int?
+
+  @@map("activity_log")
+}
+
+model HitlQueue {
+  id             String    @id
+  title          String?
+  module         String?
+  recommendation String?
+  risk           String?
+  confidence     Int?
+  priority       String?
+  patient_mrn    String?
+  status         String?
+  created_by     String?
+  created_at     DateTime?
+  updated_at     DateTime?
+  actions        Json?
+
+  @@map("hitl_queue")
+}
+
+model AgentSettings {
+  id                   String    @id
+  enabled              Boolean?
+  require_hitl         Boolean?
+  allow_auto_write     Boolean?
+  max_actions_per_run  Int?
+  confidence_threshold Int?
+  brand_voice          String?
+  guardrails           Json?
+  updated_at           DateTime?
+
+  @@map("agent_settings")
+}
+
+model SopDocument {
+  id         String    @id
+  title      String?
+  category   String?
+  summary    String?
+  owner      String?
+  status     String?
+  updated_at DateTime?
+
+  @@map("sop_documents")
+}
+
+model StaffMember {
+  id         String    @id
+  name       String?
+  role       String?
+  department String?
+  status     String?
+  shift      String?
+  created_at DateTime?
+
+  @@map("staff_members")
+}
+
+model BillingInvoice {
+  id          String    @id
+  patient_mrn String?
+  payer       String?
+  amount      Decimal?
+  status      String?
+  denial_risk Int?
+  due_date    String?
+  created_at  DateTime?
+
+  @@map("billing_invoices")
+}
+
+model RefundRequest {
+  id          String    @id
+  patient_mrn String?
+  amount      Decimal?
+  reason      String?
+  status      String?
+  owner       String?
+  created_at  DateTime?
+
+  @@map("refund_requests")
+}
+
+model OperationalAlert {
+  id         String    @id
+  title      String?
+  module     String?
+  severity   String?
+  status     String?
+  detail     String?
+  created_at DateTime?
+
+  @@map("operational_alerts")
+}
